@@ -1,0 +1,723 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<!-- Lock zoom so pinches and double taps never move the writing page under a small hand. -->
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#f6efff">
+<title>Castle of Unicorns</title>
+<!--
+  Castle of Unicorns
+  -----------------------------------------------------------------
+  A single-file, offline, ad-free tablet prototype. No libraries, no network.
+
+  Map of this file:
+    1. CSS: pastel storybook look, large tap targets
+    2. HTML: header tabs, Practice lane, Story Book
+    3. JS  : DATA     – practice items (bridges + letters) and the six stories
+             SOUND    – optional gentle WebAudio chimes (toggle in header)
+             GEOMETRY – letter units <-> screen pixels
+             SCORING  – how straight a stroke is -> 0..3 stars
+             DRAWING  – guides, rainbow path, start dots, Starline, ink, sparkles
+             INPUT    – pointer events (finger + stylus), demo animation
+             STORIES  – reader with Web Speech read-aloud
+  Coordinates: every stroke lives in "letter units": y=0 is the top cap line,
+  y=0.5 the middle dashed line, y=1 the baseline; 1 unit = letter height.
+  Ink is stored in these units too, so rotating the tablet keeps the drawing.
+-->
+<style>
+  :root{
+    --bg1:#fdf4ff; --bg2:#e9f3ff; --ink:#4b3a6b; --soft:#7d6a9e;
+    --pink:#ff9ecf; --lilac:#c7a8ff; --mint:#9be7c9; --sky:#9fd3ff; --sun:#ffd86b; --peach:#ffc2a1;
+    --card:#ffffffd9; --radius:28px;
+    font-family:"Nunito","Trebuchet MS","Segoe UI Rounded",system-ui,sans-serif;
+  }
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+  html,body{margin:0;height:100%;overflow:hidden;color:var(--ink);
+    background:linear-gradient(160deg,var(--bg1),var(--bg2));
+    -webkit-user-select:none;user-select:none;overscroll-behavior:none}
+  button{font:inherit;color:inherit;border:0;cursor:pointer;touch-action:manipulation}
+  button:focus-visible{outline:4px solid #8a5cf6;outline-offset:3px}
+
+  #app{display:flex;flex-direction:column;height:100%;
+    padding:max(10px,env(safe-area-inset-top)) max(14px,env(safe-area-inset-right)) max(10px,env(safe-area-inset-bottom)) max(14px,env(safe-area-inset-left));gap:10px}
+
+  /* ---------- Header ---------- */
+  header{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+  .title{font-weight:800;font-size:clamp(18px,2.4vw,28px);margin-right:auto;line-height:1.1}
+  .title small{display:block;font-weight:600;font-size:.6em;color:var(--soft)}
+  .tab,.iconbtn{min-height:60px;padding:0 22px;border-radius:999px;background:var(--card);
+    font-size:20px;font-weight:800;box-shadow:0 4px 0 #e2d4fb}
+  .tab[aria-selected="true"]{background:linear-gradient(135deg,var(--lilac),var(--pink));color:#fff;box-shadow:0 4px 0 #b48be8}
+  .iconbtn{min-width:60px;padding:0 16px}
+
+  /* ---------- Practice ---------- */
+  #practice,#stories{flex:1;min-height:0;display:flex;flex-direction:column;gap:10px}
+  [hidden]{display:none!important}
+  #levels{display:flex;gap:10px;overflow-x:auto;padding:4px 2px 8px;scrollbar-width:thin}
+  .chip{flex:0 0 auto;min-width:72px;min-height:72px;border-radius:22px;background:var(--card);
+    font-size:28px;font-weight:900;display:flex;flex-direction:column;align-items:center;justify-content:center;
+    box-shadow:0 4px 0 #e2d4fb;padding:4px 10px}
+  .chip .mini{font-size:12px;letter-spacing:1px;color:#e0b400;min-height:14px}
+  .chip .lbl{font-size:12px;font-weight:700;color:var(--soft)}
+  .chip[aria-current="true"]{background:linear-gradient(135deg,#fff6c9,#ffe0f1);outline:4px solid var(--pink)}
+
+  #lane{position:relative;flex:1;min-height:0;border-radius:var(--radius);background:#fffdfa;
+    box-shadow:0 8px 0 #eadffc, inset 0 0 0 3px #f1e7ff;overflow:hidden}
+  #board{position:absolute;inset:0;width:100%;height:100%;touch-action:none;display:block}
+  #say{position:absolute;left:50%;top:14px;transform:translateX(-50%);max-width:80%;
+    background:#ffffffee;border-radius:999px;padding:10px 22px;font-size:clamp(16px,2.1vw,22px);font-weight:800;
+    box-shadow:0 3px 0 #eadffc;text-align:center;pointer-events:none}
+  #meter{position:absolute;right:16px;top:12px;font-size:40px;letter-spacing:4px;pointer-events:none}
+  #meter span{color:#e9e1f5;transition:color .3s, transform .3s;display:inline-block}
+  #meter span.on{color:#ffcf33;transform:scale(1.15);text-shadow:0 0 12px #ffe58a}
+
+  .controls{display:flex;gap:12px;justify-content:center;flex-wrap:wrap}
+  .big{min-height:72px;min-width:150px;padding:0 26px;border-radius:999px;font-size:22px;font-weight:900;
+    background:var(--card);box-shadow:0 5px 0 #e2d4fb}
+  .big.demo{background:linear-gradient(135deg,#fff3c4,#ffd9ec)}
+  .big.next{background:linear-gradient(135deg,var(--mint),var(--sky));}
+  .big.next.ready{animation:pulse 1.2s ease-in-out infinite}
+  @keyframes pulse{50%{transform:scale(1.07)}}
+  .big:active,.tab:active,.chip:active,.iconbtn:active{transform:translateY(3px);box-shadow:0 2px 0 #e2d4fb}
+
+  /* ---------- Story Book ---------- */
+  #shelf{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:16px;overflow:auto;padding:4px}
+  .book{border-radius:var(--radius);padding:20px;text-align:left;min-height:170px;box-shadow:0 6px 0 #e2d4fb;
+    display:flex;flex-direction:column;gap:8px}
+  .book .art{font-size:48px}
+  .book b{font-size:21px;line-height:1.2}
+  .book i{font-style:normal;font-weight:800;color:var(--soft)}
+  #reader{flex:1;min-height:0;display:flex;flex-direction:column;gap:10px}
+  #reader .bar{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+  #page{flex:1;overflow:auto;background:#fffdfa;border-radius:var(--radius);padding:clamp(18px,3vw,40px);
+    box-shadow:0 8px 0 #eadffc;font-size:clamp(20px,2.4vw,28px);line-height:1.6}
+  #page h2{margin:0 0 6px;font-size:1.3em}
+  #page .art{font-size:72px;text-align:center}
+  #page p{margin:.5em 0;padding:4px 10px;border-radius:14px;transition:background .3s}
+  #page p.reading{background:#fff1b8}
+</style>
+</head>
+<body>
+<div id="app">
+  <header>
+    <div class="title">🏰 Castle of Unicorns<small>Straight lines &amp; stories with Starline the Unicorn</small></div>
+    <button class="tab" id="tabPractice" role="tab" aria-selected="true">✏️ Practice</button>
+    <button class="tab" id="tabStories" role="tab" aria-selected="false">📖 Story Book</button>
+    <button class="iconbtn" id="soundBtn" aria-pressed="true" aria-label="Sound on">🔊</button>
+  </header>
+
+  <!-- ================= Practice tab ================= -->
+  <section id="practice">
+    <nav id="levels" aria-label="Choose a bridge or letter"></nav>
+    <div id="lane">
+      <canvas id="board" aria-label="Writing lane. Trace the rainbow path with your finger."></canvas>
+      <div id="say" aria-live="polite"></div>
+      <div id="meter" aria-label="Star meter"><span>★</span><span>★</span><span>★</span></div>
+    </div>
+    <div class="controls">
+      <button class="big" id="clearBtn">🧽 Clear</button>
+      <button class="big demo" id="demoBtn">✨ Show Starline's Demo</button>
+      <button class="big next" id="nextBtn">Next ▶</button>
+    </div>
+  </section>
+
+  <!-- ================= Story Book tab ================= -->
+  <section id="stories" hidden>
+    <div id="shelf"></div>
+    <div id="reader" hidden>
+      <div class="bar">
+        <button class="big" id="backBtn">◀ Books</button>
+        <button class="big demo" id="readBtn">🔊 Read to Me</button>
+        <button class="big next" id="practiceStoryBtn">✏️ Practice</button>
+      </div>
+      <article id="page"></article>
+    </div>
+  </section>
+</div>
+
+<script>
+"use strict";
+/* =====================================================================
+   DATA: practice items
+   Each stroke is [x1, y1, x2, y2] in letter units (see header comment).
+   The order in the array IS the stroke order taught (numbered dots 1,2,3…).
+   w = item width in letter units, used to center it in the lane.
+   ===================================================================== */
+const ITEMS = [
+  // --- Straight Bridges first ---
+  {id:"flat",   chip:"➖", label:"Cloud Bridge",  w:2.0, strokes:[[0,.5,2,.5]]},
+  {id:"ladder", chip:"│", label:"Rainbow Ladder", w:.6,  strokes:[[.3,0,.3,1]]},
+  {id:"down",   chip:"╲", label:"Slide Down",     w:1.0, strokes:[[0,0,1,1]]},
+  {id:"up",     chip:"╱", label:"Slide Up",       w:1.0, strokes:[[0,1,1,0]]},
+  // --- Straight-stroke capital letters ---
+  {id:"I", chip:"I", label:"Light",   w:.8,  strokes:[[.4,0,.4,1],[0,0,.8,0],[0,1,.8,1]]},
+  {id:"L", chip:"L", label:"Line",    w:.7,  strokes:[[0,0,0,1],[0,1,.7,1]]},
+  {id:"T", chip:"T", label:"Track",   w:.9,  strokes:[[0,0,.9,0],[.45,0,.45,1]]},
+  {id:"H", chip:"H", label:"Hop",     w:.8,  strokes:[[0,0,0,1],[.8,0,.8,1],[0,.5,.8,.5]]},
+  {id:"E", chip:"E", label:"Envelope",w:.7,  strokes:[[0,0,0,1],[0,0,.7,0],[0,.5,.55,.5],[0,1,.7,1]]},
+  {id:"F", chip:"F", label:"Fly",     w:.7,  strokes:[[0,0,0,1],[0,0,.7,0],[0,.5,.55,.5]]},
+  {id:"N", chip:"N", label:"Nest",    w:.8,  strokes:[[0,0,0,1],[0,0,.8,1],[.8,1,.8,0]]},
+  {id:"M", chip:"M", label:"Moon",    w:1.0, strokes:[[0,0,0,1],[0,0,.5,1],[.5,1,1,0],[1,0,1,1]]},
+  {id:"V", chip:"V", label:"Valley",  w:.9,  strokes:[[0,0,.45,1],[.45,1,.9,0]]},
+  {id:"W", chip:"W", label:"Wave",    w:1.3, strokes:[[0,0,.325,1],[.325,1,.65,0],[.65,0,.975,1],[.975,1,1.3,0]]},
+  {id:"X", chip:"X", label:"X marks", w:.9,  strokes:[[0,0,.9,1],[.9,0,0,1]]},
+  {id:"Y", chip:"Y", label:"Yay",     w:.9,  strokes:[[0,0,.45,.5],[.9,0,.45,.5],[.45,.5,.45,1]]},
+  {id:"Z", chip:"Z", label:"Zoom",    w:.8,  strokes:[[0,0,.8,0],[.8,0,0,1],[0,1,.8,1]]},
+];
+
+/* =====================================================================
+   DATA: the six stories (same text as Stories.kt in the Android app)
+   ===================================================================== */
+const STORIES = [
+ {title:"Starline and the Straight Cloud Bridge", art:"🌈🐰☁️", letter:"H", word:"Hop", color:"#ffe0f1", text:[
+  "High above the meadow, the clouds were puffy and bouncy, like giant marshmallow pillows.",
+  "Baby Bunny wanted to visit Grandma Bunny on the other side of the sky. But every time she hopped, the clouds went boing, boing, boing, and she wobbled all over the place.",
+  "\"Oh dear,\" sniffed Baby Bunny. \"I keep bouncing the wrong way!\"",
+  "Starline the Unicorn trotted over, her lavender mane sparkling. \"Don't worry, Baby Bunny. Let's build a straight bridge together.\"",
+  "Starline pointed her glowing horn at the first cloud. She started at the top and drew a long, steady line straight down. Then she drew another straight line down, right beside it.",
+  "\"Now for the middle,\" said Starline. She drew a careful line straight across, from one side to the other, right across the middle. The two tall posts and the strong crossing line made a shape like the letter H.",
+  "\"H is for Hop!\" giggled Baby Bunny. She took a big breath and hopped, hop, hop, hop, straight across the rainbow bridge without a single wobble.",
+  "Grandma Bunny gave her the biggest, fluffiest hug. And the straight bridge shimmered in the sky all afternoon.",
+  "Now it is your turn. Can you draw a straight H for Hop, just like Starline?"]},
+ {title:"The Whispering Woods Lantern", art:"🦉🌲🏮", letter:"I", word:"Light", color:"#e6f0ff", text:[
+  "When the sun went to sleep, the Whispering Woods grew dark and quiet. The leaves whispered, shh, shh, shh.",
+  "Ollie the Owl had been out exploring, and now he could not find the path back to his cozy tree home.",
+  "\"Hoo, hoo,\" Ollie called softly. \"Which way is home?\"",
+  "Starline the Unicorn heard him. \"I can help, Ollie. My horn can make a lantern light.\"",
+  "Starline closed her eyes and let her horn glow. Then she shone one clean, straight beam of light, from the top of the trees all the way down to the path. It did not wiggle. It did not wobble. It was tall and straight, like the letter I.",
+  "To make the light extra bright, Starline added a little flat line across the top and another flat line across the bottom, like a lantern's lid and base.",
+  "\"I is for Light!\" said Starline. \"An I-shaped light shows the way.\"",
+  "Ollie followed the straight, shining beam, step by step, until he saw his round door in the old oak tree. \"Thank you, Starline! Hoo-ray!\"",
+  "Can you shine a straight I just like Starline's lantern? Start at the top and go straight down."]},
+ {title:"Starlight Cupcake Helpers", art:"🦡🧁🫐", letter:"L", word:"Line", color:"#fff3cf", text:[
+  "It was picnic day in the garden, and Badger Barnaby had baked twelve berry cupcakes with purple frosting and a blueberry on top.",
+  "But when he set them on the table, they were all jumbled up. Some were too close, some were too far, and one was nearly falling off the edge!",
+  "\"Oh my,\" said Barnaby, scratching his stripy head. \"I want them in a neat, straight row.\"",
+  "Starline the Unicorn smiled. \"Let's use a helper line, Barnaby.\"",
+  "With her horn, Starline drew a tall line straight down the side of the table. Then, from the bottom, she drew a long line straight across. Together they made the letter L.",
+  "\"L is for Line!\" said Starline. Barnaby placed the cupcakes one by one along the bottom of the L. One, two, three, four, five, six, seven, eight, nine, ten, eleven, twelve!",
+  "Every cupcake sat in a perfect, straight row. The bees buzzed and the butterflies fluttered over to admire them.",
+  "Everyone shared the cupcakes, and the picnic was the yummiest one ever.",
+  "Now you try! Draw a straight L. Go down, then go across."]},
+ {title:"Tilly Turtle's Tidy Track", art:"🐢🌰🪨", letter:"T", word:"Track", color:"#ddf7ea", text:[
+  "Tilly Turtle loved to roll acorns down the hill to Turtle Pond, where her friends were waiting.",
+  "But the hill was bumpy. The acorns went bump, bonk, and boing, and rolled off into the grass.",
+  "\"My acorns keep getting lost,\" sighed Tilly. \"I need a tidy track.\"",
+  "Starline the Unicorn knelt beside her. \"We can build one with pebbles. First, let's make a straight line across the top of the hill to be the starting place.\"",
+  "Tilly lined up pebbles in a straight line across the top. Then Starline helped her put pebbles in one more straight line, from the middle of the top line, all the way down to the pond.",
+  "\"Look!\" said Tilly. \"Our track looks like the letter T!\"",
+  "\"T is for Track,\" said Starline. Tilly set an acorn at the top, gave it a gentle nudge, and it rolled down, down, down the tidy track and plopped right into the pond. Splash!",
+  "All the turtle friends cheered. They rolled acorns until the moon came up.",
+  "Can you build a straight T? Go across the top, then go straight down the middle."]},
+ {title:"The Moonbeam Mail Express", art:"🌙✉️🎂", letter:"E", word:"Envelope", color:"#efe4ff", text:[
+  "Squirrel Sunny was having a birthday party, and she had made beautiful invitations, each tucked inside a pink envelope.",
+  "\"Oh no,\" she said, looking at the sky. \"The sun will set soon, and my friends live all over the woods!\"",
+  "Starline the Unicorn swished her tail. \"Hop on, envelopes! The Moonbeam Mail Express is ready.\"",
+  "Starline spread a long silver ribbon path through the sky. First she flew straight down from the treetops to the mossy ground.",
+  "Then she zipped straight across the top to Robin's nest. She zoomed straight across the middle to Mouse's tiny door. And she glided straight across the bottom to Hedgehog's cozy log.",
+  "When Starline looked back, her silver ribbon path had made the letter E!",
+  "\"E is for Envelope!\" laughed Starline. Every friend got an invitation before sunset.",
+  "That evening everyone came to the party, and Squirrel Sunny had the happiest birthday under the moonbeams.",
+  "Now you can deliver the mail too. Draw a straight E, one line at a time."]},
+ {title:"Fizzle Fox's Rainbow Kite", art:"🦊🪁🌬️", letter:"F", word:"Fly", color:"#ffe6d6", text:[
+  "Fizzle Fox had a brand-new rainbow kite with a long, wavy tail.",
+  "He ran across the hill and tossed it up high. But he jiggled the string so much that the kite went zig, zag, and flop, right into a bush.",
+  "\"My kite won't fly,\" said Fizzle, his ears drooping.",
+  "Starline the Unicorn trotted up. \"Kites like a steady, straight string, Fizzle. Let me show you.\"",
+  "Starline held her head still and stood up tall and straight, like a line going down. \"Hold the string still, like this.\"",
+  "Then she showed Fizzle how to let the breeze carry the kite straight out across the top, and a little straight line across the middle, too. \"See? Down, across the top, and across the middle. That makes the letter F!\"",
+  "\"F is for Fly!\" shouted Fizzle. He held the string steady and straight, and the rainbow kite soared up, up, up, smooth and high above the hill.",
+  "Fizzle and Starline watched it dance in the gentle breeze until the clouds turned pink.",
+  "Your turn! Draw a straight F and help the kite fly."]},
+];
+
+/* =====================================================================
+   SAVED STATE (localStorage only – nothing leaves the device)
+   ===================================================================== */
+const store = {
+  get(k, d){ try{ const v = localStorage.getItem("castle."+k); return v==null ? d : JSON.parse(v); }catch{ return d; } },
+  set(k, v){ try{ localStorage.setItem("castle."+k, JSON.stringify(v)); }catch{} },
+};
+const best = store.get("best", {});       // item id -> best stars (1..3)
+let soundOn = store.get("sound", true);
+
+/* =====================================================================
+   SOUND: tiny sine chimes. Quiet, short, never a buzzer.
+   ===================================================================== */
+let actx = null;
+function tone(freq, when=0, dur=.35, vol=.07){
+  if(!soundOn) return;
+  try{
+    actx = actx || new (window.AudioContext||window.webkitAudioContext)();
+    const t = actx.currentTime + when, o = actx.createOscillator(), g = actx.createGain();
+    o.type = "sine"; o.frequency.value = freq;
+    g.gain.setValueAtTime(0, t);
+    g.gain.linearRampToValueAtTime(vol, t+.02);          // soft attack
+    g.gain.exponentialRampToValueAtTime(.0001, t+dur);   // gentle fade
+    o.connect(g).connect(actx.destination); o.start(t); o.stop(t+dur+.05);
+  }catch{}
+}
+const PENTA = [523, 587, 659, 784, 880, 1047];
+let lastTwinkle = 0;
+const sfx = {
+  twinkle(){ const n=performance.now(); if(n-lastTwinkle<140) return; lastTwinkle=n; tone(PENTA[Math.random()*6|0]*2,0,.2,.025); },
+  stroke(stars){ [659,784,1047].slice(0,stars).forEach((f,i)=>tone(f,i*.09)); },
+  nudge(){ tone(440,0,.25,.04); tone(392,.16,.3,.04); },        // a soft "hmm-mm", not an error buzz
+  done(){ [523,659,784,1047,1319].forEach((f,i)=>tone(f,i*.11,.5,.06)); },
+};
+
+/* =====================================================================
+   ELEMENTS + GAME STATE
+   ===================================================================== */
+const $ = id => document.getElementById(id);
+const canvas = $("board"), ctx = canvas.getContext("2d");
+const game = {
+  idx: 0,          // which ITEM is on the lane
+  done: [],        // accepted strokes: {pts:[[u,v],…], stars}
+  live: null,      // stroke being drawn now: {pts, pointerId}
+  fading: [],      // wobbly strokes fading away: {pts, t0}
+  nudge: null,     // {stroke index, t0} -> "Straighten Me!" overlay
+  demo: null,      // {t0} while Starline's demo plays
+  cheer: 0,        // time the item was finished (for the hop)
+  sparks: [],      // sparkle particles in px
+};
+const item = () => ITEMS[game.idx];
+const finished = () => game.done.length === item().strokes.length;
+
+/* =====================================================================
+   GEOMETRY: fit the lane to any tablet size and orientation
+   ===================================================================== */
+let W=0, H=0, DPR=1, L = {top:0, H:0, x0:0, left:0, right:0};
+function resize(){
+  const r = canvas.getBoundingClientRect();
+  DPR = Math.min(window.devicePixelRatio||1, 3);
+  W = r.width; H = r.height;
+  canvas.width = Math.round(W*DPR); canvas.height = Math.round(H*DPR);
+  layout();
+}
+function layout(){
+  // Letter height: as tall as the lane allows while this item (and Starline beside it) still fits.
+  L.H = Math.max(80, Math.min(H*.58, (W-160)/Math.max(item().w, 1.3)));
+  L.top = H*.56 - L.H/2 + 10;                  // leave room for the speech pill on top
+  L.x0 = (W - item().w*L.H)/2;
+  L.left = 24; L.right = W-24;
+}
+// Starline shrinks on narrow screens so she always fits left of the letter without covering dot 1.
+const starlineSize = () => Math.max(40, Math.min(L.H*.42, L.x0/1.9));
+const toPx = (u,v) => [L.x0 + u*L.H, L.top + v*L.H];
+const toUnits = (x,y) => [(x-L.x0)/L.H, (y-L.top)/L.H];
+
+/* =====================================================================
+   SCORING: how close is a drawn stroke to the target segment?
+   All distances are in letter units, so the same rules work at any size.
+   ===================================================================== */
+function distToSeg(p, s){
+  const [x1,y1,x2,y2] = s, dx=x2-x1, dy=y2-y1, len2 = dx*dx+dy*dy;
+  let t = ((p[0]-x1)*dx + (p[1]-y1)*dy)/len2;
+  const tc = Math.max(0, Math.min(1, t));
+  return {d: Math.hypot(p[0]-(x1+tc*dx), p[1]-(y1+tc*dy)), t};
+}
+/** Returns {stars:0..3, why} – 0 stars means show the "Straighten Me!" nudge. */
+function scoreStroke(pts, s){
+  if(pts.length < 3) return {stars:0, why:"short"};
+  const [x1,y1,x2,y2] = s;
+  // A child may draw the right line backwards; we still accept it (praise > rules).
+  let tMin=Infinity, tMax=-Infinity, sum=0, max=0;
+  for(const p of pts){
+    const {d,t} = distToSeg(p,s);
+    sum += d; max = Math.max(max,d);
+    tMin = Math.min(tMin,t); tMax = Math.max(tMax,t);
+  }
+  const mean = sum/pts.length;
+  const cover = Math.min(1,tMax) - Math.max(0,tMin);   // fraction of the line traced
+  if(cover < .7) return {stars:0, why:"short"};
+  // Thresholds tuned for small fingers: ~4.5% of letter height average wobble = 3 stars.
+  if(mean < .045 && max < .12) return {stars:3};
+  if(mean < .08  && max < .20) return {stars:2};
+  if(mean < .13  && max < .30) return {stars:1};
+  return {stars:0, why:"wobble"};
+}
+
+/* Kid-friendly direction hint for the current stroke. */
+function hintFor(s){
+  const [x1,y1,x2,y2] = s, dx=x2-x1, dy=y2-y1;
+  if(Math.abs(dy) < .01) return dx>0 ? "slide straight across ➡️" : "slide straight across ⬅️";
+  if(Math.abs(dx) < .01) return dy>0 ? "go straight down ⬇️" : "go straight up ⬆️";
+  if(dy>0) return dx>0 ? "slide down the hill ↘️" : "slide down the hill ↙️";
+  return dx>0 ? "slide up the hill ↗️" : "slide up the hill ↖️";
+}
+const DOT_COLORS = ["#ff7eb6","#8a5cf6","#2fb4ff","#33c28a"];
+const say = t => { $("say").textContent = t; };
+function sayNext(){
+  if(finished()) return;
+  const n = game.done.length, s = item().strokes[n];
+  const name = item().id.length===1 ? `the letter ${item().id}` : `the ${item().label}`;
+  say(n===0 ? `Let's draw ${name}! Start at dot 1 and ${hintFor(s)}`
+            : `Great! Now start at dot ${n+1} and ${hintFor(s)}`);
+}
+
+/* =====================================================================
+   DRAWING
+   ===================================================================== */
+function drawGuides(){
+  const y = v => L.top + v*L.H;
+  ctx.lineCap = "round";
+  // top cap line
+  ctx.strokeStyle = "#9fd3ff"; ctx.lineWidth = 4; ctx.setLineDash([]);
+  ctx.beginPath(); ctx.moveTo(L.left,y(0)); ctx.lineTo(L.right,y(0)); ctx.stroke();
+  // middle dashed line
+  ctx.strokeStyle = "#ffb3d6"; ctx.lineWidth = 3; ctx.setLineDash([16,14]);
+  ctx.beginPath(); ctx.moveTo(L.left,y(.5)); ctx.lineTo(L.right,y(.5)); ctx.stroke();
+  // baseline (a little grassy and thicker = "the ground")
+  ctx.setLineDash([]); ctx.strokeStyle = "#7fd8a8"; ctx.lineWidth = 6;
+  ctx.beginPath(); ctx.moveTo(L.left,y(1)); ctx.lineTo(L.right,y(1)); ctx.stroke();
+}
+
+/** Glowing dotted rainbow path for one stroke. `alpha` lets future strokes stay faint. */
+function rainbowPath(s, now, alpha){
+  const [ax,ay] = toPx(s[0],s[1]), [bx,by] = toPx(s[2],s[3]);
+  const len = Math.hypot(bx-ax, by-ay), gap = Math.max(14, L.H*.055), n = Math.max(2, Math.floor(len/gap));
+  const shift = (now/600) % 1;          // dots gently march in the stroke direction
+  ctx.save(); ctx.globalAlpha = alpha;
+  if(alpha > .5){ ctx.shadowColor = "#fff2a8"; ctx.shadowBlur = 14; }
+  for(let i=0;i<=n;i++){
+    const t = Math.min(1,(i+shift)/n);
+    ctx.fillStyle = `hsl(${(i*28 + now/20)%360} 90% 72%)`;
+    ctx.beginPath(); ctx.arc(ax+(bx-ax)*t, ay+(by-ay)*t, Math.max(4,L.H*.018), 0, 7); ctx.fill();
+  }
+  ctx.restore();
+}
+
+/** Numbered start dot with a small arrow showing which way to go. */
+function startDot(s, num, active, labelOffset){
+  const [ax,ay] = toPx(s[0],s[1]), [bx,by] = toPx(s[2],s[3]);
+  const r = Math.max(16, L.H*.06), ang = Math.atan2(by-ay, bx-ax);
+  const [cx,cy] = [ax+labelOffset[0], ay+labelOffset[1]];
+  ctx.save();
+  ctx.globalAlpha = active ? 1 : .45;
+  ctx.fillStyle = DOT_COLORS[(num-1)%4];
+  if(active){ ctx.shadowColor = ctx.fillStyle; ctx.shadowBlur = 18 + 8*Math.sin(performance.now()/250); }
+  ctx.beginPath(); ctx.arc(cx,cy,r,0,7); ctx.fill();
+  ctx.shadowBlur = 0; ctx.fillStyle = "#fff";
+  ctx.font = `900 ${r*1.2}px Nunito, Trebuchet MS, sans-serif`;
+  ctx.textAlign="center"; ctx.textBaseline="middle"; ctx.fillText(num, cx, cy+1);
+  if(active){ // arrowhead a little way along the stroke
+    const d = r*2.4, px = ax+Math.cos(ang)*d, py = ay+Math.sin(ang)*d;
+    ctx.fillStyle = DOT_COLORS[(num-1)%4];
+    ctx.translate(px,py); ctx.rotate(ang);
+    ctx.beginPath(); ctx.moveTo(r*.7,0); ctx.lineTo(-r*.4,-r*.55); ctx.lineTo(-r*.4,r*.55); ctx.closePath(); ctx.fill();
+  }
+  ctx.restore();
+}
+
+/** Smooth ink: quadratic curves through midpoints of the recorded points. */
+function ink(pts, color, width, alpha=1){
+  if(pts.length < 2) return;
+  ctx.save(); ctx.globalAlpha = alpha; ctx.strokeStyle = color; ctx.lineWidth = width;
+  ctx.lineCap = ctx.lineJoin = "round"; ctx.setLineDash([]);
+  const p = pts.map(q => toPx(q[0],q[1]));
+  ctx.beginPath(); ctx.moveTo(p[0][0],p[0][1]);
+  for(let i=1;i<p.length-1;i++){
+    const mx=(p[i][0]+p[i+1][0])/2, my=(p[i][1]+p[i+1][1])/2;
+    ctx.quadraticCurveTo(p[i][0],p[i][1],mx,my);
+  }
+  ctx.lineTo(p[p.length-1][0],p[p.length-1][1]); ctx.stroke(); ctx.restore();
+}
+const INK = ["#8a5cf6","#ff6fae","#2fb4ff","#24b47e"];
+const inkWidth = () => Math.max(10, Math.min(24, L.H*.06));
+
+/* Starline's artwork: the same paths as android/.../res/drawable/starline_unicorn.xml (viewBox 200x220,
+   facing right, hooves at (95,212), horn tip at (150,12)). Generated by tools/starline_art.py. */
+const STARLINE_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 220"><path d="M46,212 a52,5 0 1,0 104,0 a52,5 0 1,0 -104,0 Z" fill="#cdbfe6" opacity="0.35"/><path d="M58,122 C28,110 12,144 26,166 C34,178 26,190 14,186 C24,204 58,198 54,170 C62,180 58,190 52,194 C70,190 66,168 58,158 C54,148 56,138 64,134 Z" fill="#c9b3ec" stroke="#d8c8ea" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><path d="M50,130 C34,134 30,156 40,172" fill="none" stroke="#a98bd9" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/><path d="M44,176 C42,186 34,190 26,190" fill="none" stroke="#a98bd9" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><path d="M66,150 L66,200" fill="none" stroke="#d8c8ea" stroke-width="19" stroke-linecap="round" stroke-linejoin="round"/><path d="M66,150 L66,200" fill="none" stroke="#f4ecf6" stroke-width="15" stroke-linecap="round" stroke-linejoin="round"/><path d="M66,200 L66,207" fill="none" stroke="#d9a93a" stroke-width="18" stroke-linecap="butt" stroke-linejoin="round"/><path d="M66,200 L66,207" fill="none" stroke="#f2c14e" stroke-width="14" stroke-linecap="butt" stroke-linejoin="round"/><path d="M118,150 L119,200" fill="none" stroke="#d8c8ea" stroke-width="19" stroke-linecap="round" stroke-linejoin="round"/><path d="M118,150 L119,200" fill="none" stroke="#f4ecf6" stroke-width="15" stroke-linecap="round" stroke-linejoin="round"/><path d="M119,200 L119,207" fill="none" stroke="#d9a93a" stroke-width="18" stroke-linecap="butt" stroke-linejoin="round"/><path d="M119,200 L119,207" fill="none" stroke="#f2c14e" stroke-width="14" stroke-linecap="butt" stroke-linejoin="round"/><path d="M84,150 L84,201" fill="none" stroke="#d8c8ea" stroke-width="19" stroke-linecap="round" stroke-linejoin="round"/><path d="M84,150 L84,201" fill="none" stroke="#fffaf7" stroke-width="15" stroke-linecap="round" stroke-linejoin="round"/><path d="M84,201 L84,209" fill="none" stroke="#d9a93a" stroke-width="18" stroke-linecap="butt" stroke-linejoin="round"/><path d="M84,201 L84,209" fill="none" stroke="#f2c14e" stroke-width="14" stroke-linecap="butt" stroke-linejoin="round"/><path d="M128,150 L134,176 L144,186" fill="none" stroke="#d8c8ea" stroke-width="19" stroke-linecap="round" stroke-linejoin="round"/><path d="M128,150 L134,176 L144,186" fill="none" stroke="#fffaf7" stroke-width="15" stroke-linecap="round" stroke-linejoin="round"/><path d="M144,186 L150,191" fill="none" stroke="#d9a93a" stroke-width="18" stroke-linecap="butt" stroke-linejoin="round"/><path d="M144,186 L150,191" fill="none" stroke="#f2c14e" stroke-width="14" stroke-linecap="butt" stroke-linejoin="round"/><path d="M52,140 C50,116 70,106 96,108 C122,110 142,118 142,142 C142,164 122,172 96,172 C70,172 54,162 52,140 Z" fill="#fffaf7" stroke="#d8c8ea" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><path d="M68.0,123.0 L69.3,126.2 L72.8,126.5 L70.1,128.7 L70.9,132.0 L68.0,130.2 L65.1,132.0 L65.9,128.7 L63.2,126.5 L66.7,126.2 Z" fill="#f2c14e" stroke="#d9a93a" stroke-width="0.8" stroke-linecap="round" stroke-linejoin="round"/><path d="M78.0,136.4 L79.0,138.7 L81.4,138.9 L79.5,140.5 L80.1,142.9 L78.0,141.6 L75.9,142.9 L76.5,140.5 L74.6,138.9 L77.0,138.7 Z" fill="#f2c14e" stroke="#d9a93a" stroke-width="0.8" stroke-linecap="round" stroke-linejoin="round"/><path d="M64.0,143.0 L64.8,144.9 L66.9,145.1 L65.3,146.4 L65.8,148.4 L64.0,147.3 L62.2,148.4 L62.7,146.4 L61.1,145.1 L63.2,144.9 Z" fill="#f2c14e" stroke="#d9a93a" stroke-width="0.8" stroke-linecap="round" stroke-linejoin="round"/><path d="M108,134 C108,106 120,90 132,82 L156,94 C148,110 142,124 141,146 Z" fill="#fffaf7"/><path d="M141,140 C142,124 148,110 155,96" fill="none" stroke="#d8c8ea" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><path d="M132,36 C106,34 90,56 96,80 C100,96 88,108 96,126 C100,136 110,136 108,124 C114,132 124,134 122,122 C128,128 134,124 130,114 C124,100 122,90 126,80 C132,66 130,56 140,48 Z" fill="#c9b3ec" stroke="#d8c8ea" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><path d="M118,46 C104,58 102,78 106,98" fill="none" stroke="#a98bd9" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><path d="M110,100 C106,110 104,118 102,126" fill="none" stroke="#a98bd9" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><path d="M124,74 C118,90 118,104 124,118" fill="none" stroke="#a98bd9" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><path d="M112,70 a30,29 0 1,0 60,0 a30,29 0 1,0 -60,0 Z" fill="#fffaf7" stroke="#d8c8ea" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><path d="M120,54 L121,30 L136,46 Z" fill="#fffaf7" stroke="#d8c8ea" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><path d="M123,48 L124,36 L132,46 Z" fill="#ffd0dc"/><path d="M141,86 a20,15 0 1,0 40,0 a20,15 0 1,0 -40,0 Z" fill="#ffd6dc" stroke="#efb7c4" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/><path d="M168,81 a2,2.6 0 1,0 4,0 a2,2.6 0 1,0 -4,0 Z" fill="#c98c9e"/><path d="M154,94 C159,99 166,99 170,94" fill="none" stroke="#9c6b82" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><path d="M122.5,84 a7.5,4.8 0 1,0 15.0,0 a7.5,4.8 0 1,0 -15.0,0 Z" fill="#ffb7c5" opacity="0.7"/><path d="M137.5,67 a5.5,7 0 1,0 11.0,0 a5.5,7 0 1,0 -11.0,0 Z" fill="#3d2f55"/><path d="M143,64 a2,2.2 0 1,0 4,0 a2,2.2 0 1,0 -4,0 Z" fill="#ffffff"/><path d="M147,61 L151,58" fill="none" stroke="#3d2f55" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/><path d="M148,64 L152,62" fill="none" stroke="#3d2f55" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/><path d="M128,44 C142,36 158,42 156,56 C150,50 144,50 138,56 C136,50 132,48 128,50 Z" fill="#c9b3ec" stroke="#d8c8ea" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><path d="M134,46 C142,44 150,46 152,52" fill="none" stroke="#a98bd9" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><path d="M134,22 a16,16 0 1,0 32,0 a16,16 0 1,0 -32,0 Z" fill="#fff3b0" opacity="0.45"/><path d="M139,46 L152,44 L150,12 Z" fill="#f2c14e" stroke="#d9a93a" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/><path d="M143.6,40 L150.8,36" fill="none" stroke="#fff0b8" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><path d="M146.3,32 L150.5,28" fill="none" stroke="#fff0b8" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><path d="M148.9,24 L150.3,20" fill="none" stroke="#fff0b8" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+const starlineImg = new Image();
+starlineImg.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(STARLINE_SVG);
+/** Starline's horn tip relative to her hooves, in units of her size s (used to aim the demo). */
+const HORN = {x: 55/120, y: 200/120};
+
+/** Draw Starline. (x,y) = where her hooves touch, s = size, hop = hop phase (0 = standing). */
+function drawStarline(x, y, s, now, hop=0){
+  if(!starlineImg.complete) return;
+  const k = s/120, bob = Math.sin(now/300)*s*.03, j = -Math.abs(Math.sin(hop))*s*.5;
+  ctx.save();
+  ctx.translate(x, y + bob + j);
+  ctx.rotate(Math.sin(now/450)*.025);              // a gentle sway, as if she's breathing
+  ctx.drawImage(starlineImg, -95*k, -212*k, 200*k, 220*k);
+  ctx.restore();
+}
+
+/** Little four-point star sparkle. */
+function star(x,y,r,rot){
+  ctx.beginPath();
+  for(let i=0;i<8;i++){ const a=rot+i*Math.PI/4, rr = i%2? r*.4 : r; ctx.lineTo(x+Math.cos(a)*rr, y+Math.sin(a)*rr); }
+  ctx.closePath(); ctx.fill();
+}
+function spawnSparks(x,y,n=3,spread=1){
+  for(let i=0;i<n;i++) game.sparks.push({x,y,vx:(Math.random()-.5)*3*spread,vy:(Math.random()-.8)*3*spread,
+    life:1, hue:Math.random()*360, r:4+Math.random()*7, rot:Math.random()*3});
+}
+
+/* Starline's demo: 1.1 s per stroke, Starline's horn leads the golden ink. */
+const DEMO_STROKE_MS = 1100;
+function demoState(now){
+  if(!game.demo) return null;
+  // rAF timestamps can be a few ms older than the click that started the demo
+  const e = Math.max(0, now - game.demo.t0), i = Math.floor(e/DEMO_STROKE_MS), n = item().strokes.length;
+  if(i >= n + 1){ game.demo = null; sayNext(); return null; }   // one extra beat to admire it
+  return {i: Math.min(i,n-1), t: i>=n ? 1 : (e%DEMO_STROKE_MS)/DEMO_STROKE_MS, n, holding: i>=n};
+}
+
+function frame(now){
+  ctx.setTransform(DPR,0,0,DPR,0,0);
+  ctx.clearRect(0,0,W,H);
+  drawGuides();
+  const it = item(), S = it.strokes, cur = game.done.length, demo = demoState(now);
+
+  if(demo){
+    // Faint guides, then the golden demo ink growing stroke by stroke.
+    S.forEach(s=>rainbowPath(s,now,.25));
+    let tip = null;
+    for(let k=0;k<=demo.i;k++){
+      const s=S[k], t = k<demo.i ? 1 : demo.t, [ax,ay]=toPx(s[0],s[1]), [bx,by]=toPx(s[2],s[3]);
+      tip = [ax+(bx-ax)*t, ay+(by-ay)*t];
+      ctx.save(); ctx.strokeStyle="#ffbf1f"; ctx.shadowColor="#ffe58a"; ctx.shadowBlur=16;
+      ctx.lineWidth=inkWidth(); ctx.lineCap="round"; ctx.beginPath(); ctx.moveTo(ax,ay); ctx.lineTo(tip[0],tip[1]); ctx.stroke(); ctx.restore();
+    }
+    const ps = starlineSize();  // place Starline so her horn tip touches the growing ink
+    if(!demo.holding && Math.random()<.5) spawnSparks(tip[0],tip[1],1);
+    drawStarline(tip[0]-ps*HORN.x, tip[1]+ps*HORN.y, ps, now);
+  } else {
+    // Future strokes: faint dotted path; current stroke: bright marching rainbow.
+    for(let k=cur+1;k<S.length;k++) rainbowPath(S[k],now,.28);
+    if(!finished()) rainbowPath(S[cur],now,1);
+    // Kid's ink
+    game.done.forEach((d,k)=>ink(d.pts, INK[k%4], inkWidth()));
+    game.fading = game.fading.filter(f => now-f.t0 < 800);
+    game.fading.forEach(f => ink(f.pts, "#b9a6dd", inkWidth(), 1-(now-f.t0)/800));
+    if(game.live) ink(game.live.pts, INK[cur%4], inkWidth());
+    // Start dots, spread out a little when several strokes start at the same spot (E, F, M…)
+    // The current dot stays put; later dots sharing its spot step up-right (away from Starline).
+    const used = [], dots = [];
+    for(let k=cur;k<S.length;k++){
+      const p = toPx(S[k][0],S[k][1]);
+      const clash = used.filter(q=>Math.hypot(q[0]-p[0],q[1]-p[1])<10).length;
+      used.push(p); dots.push([k, [clash*L.H*.13, -clash*L.H*.13]]);
+    }
+    dots.reverse().forEach(([k,off]) => startDot(S[k], k+1, k===cur, off));   // current dot drawn on top
+    // "Straighten Me!" nudge: soft pulsing dotted line + label, no red, no buzzer.
+    if(game.nudge){
+      const e = now-game.nudge.t0;
+      if(e > 2200) game.nudge = null; else {
+        const s=S[game.nudge.k], [ax,ay]=toPx(s[0],s[1]), [bx,by]=toPx(s[2],s[3]);
+        ctx.save(); ctx.globalAlpha = .5+.5*Math.sin(e/160);
+        ctx.strokeStyle="#b48be8"; ctx.lineWidth=inkWidth()*.6; ctx.setLineDash([4, inkWidth()]); ctx.lineCap="round";
+        ctx.beginPath(); ctx.moveTo(ax,ay); ctx.lineTo(bx,by); ctx.stroke();
+        ctx.setLineDash([]); ctx.globalAlpha=1;
+        const mx=(ax+bx)/2, my=Math.min(ay,by)-28, txt="Straighten Me! ✨";
+        ctx.font=`900 ${Math.max(18,L.H*.07)}px Nunito, Trebuchet MS, sans-serif`;
+        const tw=ctx.measureText(txt).width+30, th=Math.max(36,L.H*.12);
+        ctx.fillStyle="#f3eaffee"; ctx.beginPath(); ctx.roundRect(mx-tw/2,my-th/2,tw,th,th/2); ctx.fill();
+        ctx.fillStyle="#7a52c7"; ctx.textAlign="center"; ctx.textBaseline="middle"; ctx.fillText(txt,mx,my+1);
+        ctx.restore();
+      }
+    }
+    // Starline: waits beside the next start dot, or hops for joy when the item is done.
+    const ps = starlineSize();
+    if(finished()){
+      const hopping = now-game.cheer < 2400;
+      drawStarline(Math.min(W - ps*.9, L.x0 + L.H*item().w + ps*.9), L.top + L.H, ps, now, hopping ? (now-game.cheer)/180 : 0);
+    } else {
+      const s=S[cur], [ax,ay]=toPx(s[0],s[1]);
+      drawStarline(ax - ps*.95, Math.min(H-8, ay + ps*.9), ps, now);
+    }
+  }
+
+  // Sparkles
+  game.sparks = game.sparks.filter(p => (p.life -= .022) > 0);
+  for(const p of game.sparks){
+    p.x+=p.vx; p.y+=p.vy; p.vy+=.05; p.rot+=.08;
+    ctx.globalAlpha=p.life; ctx.fillStyle=`hsl(${p.hue} 95% 70%)`; star(p.x,p.y,p.r,p.rot);
+  }
+  ctx.globalAlpha=1;
+  requestAnimationFrame(frame);
+}
+
+/* =====================================================================
+   INPUT: one finger or stylus at a time; palms / extra fingers ignored
+   ===================================================================== */
+function evPoint(e){ const r=canvas.getBoundingClientRect(); return toUnits(e.clientX-r.left, e.clientY-r.top); }
+canvas.addEventListener("pointerdown", e=>{
+  if(game.demo){ game.demo=null; sayNext(); return; }   // a tap stops the demo
+  if(game.live || finished()) return;
+  canvas.setPointerCapture(e.pointerId);
+  game.live = {pts:[evPoint(e)], pointerId:e.pointerId};
+  game.nudge = null;
+});
+canvas.addEventListener("pointermove", e=>{
+  if(!game.live || e.pointerId!==game.live.pointerId) return;
+  // getCoalescedEvents gives every stylus sample between frames → smoother ink
+  const evs = e.getCoalescedEvents ? e.getCoalescedEvents() : [e];
+  for(const ce of (evs.length?evs:[e])){
+    const p = evPoint(ce), last = game.live.pts[game.live.pts.length-1];
+    if(Math.hypot(p[0]-last[0],p[1]-last[1]) < .004) continue;   // skip jitter
+    game.live.pts.push(p);
+    // On the path? sparkle + twinkle as live encouragement.
+    if(distToSeg(p, item().strokes[game.done.length]).d < .07){
+      const [x,y]=toPx(p[0],p[1]); spawnSparks(x,y,2); sfx.twinkle();
+    }
+  }
+});
+function endStroke(e){
+  if(!game.live || e.pointerId!==game.live.pointerId) return;
+  const pts = game.live.pts; game.live = null;
+  if(pts.length < 3) return;                          // a stray tap: just ignore it
+  const k = game.done.length, res = scoreStroke(pts, item().strokes[k]);
+  if(res.stars > 0){
+    game.done.push({pts, stars:res.stars});
+    const [x,y] = toPx(pts[pts.length-1][0], pts[pts.length-1][1]); spawnSparks(x,y,10+res.stars*6,2);
+    sfx.stroke(res.stars); updateMeter();
+    if(finished()) complete(); else sayNext();
+  } else {
+    game.fading.push({pts, t0:performance.now()});
+    game.nudge = {k, t0:performance.now()};
+    sfx.nudge();
+    say(res.why==="short" ? `Almost! Follow the rainbow dots from dot ${k+1} all the way to the end.`
+                          : "Straighten me! Let's glide nice and steady along the rainbow. 💜");
+  }
+}
+canvas.addEventListener("pointerup", endStroke);
+canvas.addEventListener("pointercancel", e=>{ if(game.live && e.pointerId===game.live.pointerId) game.live=null; });
+
+/* =====================================================================
+   STAR METER + PROGRESSION
+   ===================================================================== */
+function letterStars(){
+  if(!game.done.length) return 0;
+  return Math.round(game.done.reduce((a,d)=>a+d.stars,0)/game.done.length);
+}
+function updateMeter(){
+  // The meter fills as strokes are accepted: partial progress × average neatness.
+  const n = item().strokes.length, filled = finished() ? letterStars()
+          : Math.floor(letterStars() * game.done.length / n + (game.done.length ? .5 : 0));
+  [...$("meter").children].forEach((s,i)=>s.classList.toggle("on", i < filled));
+}
+function complete(){
+  const st = letterStars(), id = item().id;
+  if(!best[id] || st > best[id]){ best[id] = st; store.set("best", best); }
+  game.cheer = performance.now();
+  sfx.done(); spawnSparks(W/2, L.top+L.H/2, 60, 3);
+  const cheers = ["Hooray!","Sparkly work!","Super straight!","Rainbow-tastic!"];
+  say(`${cheers[Math.random()*4|0]} You earned ${"⭐".repeat(st)} Tap Next when you're ready!`);
+  $("nextBtn").classList.add("ready"); renderLevels();
+}
+function load(idx){
+  game.idx = (idx + ITEMS.length) % ITEMS.length;
+  Object.assign(game, {done:[], live:null, fading:[], nudge:null, demo:null});
+  $("nextBtn").classList.remove("ready");
+  layout(); updateMeter(); renderLevels(); sayNext();
+  document.querySelector('.chip[aria-current="true"]')?.scrollIntoView({inline:"center",block:"nearest",behavior:"smooth"});
+}
+function renderLevels(){
+  $("levels").innerHTML = "";
+  ITEMS.forEach((it,i)=>{
+    const b = document.createElement("button");
+    b.className="chip"; b.setAttribute("aria-current", i===game.idx);
+    b.setAttribute("aria-label", `${it.chip.length===1&&/[A-Z]/.test(it.chip)?"Letter "+it.chip:it.label}, ${best[it.id]||0} stars`);
+    b.innerHTML = `<span>${it.chip}</span><span class="lbl">${it.label}</span><span class="mini">${"★".repeat(best[it.id]||0)}</span>`;
+    b.onclick = ()=>load(i);
+    $("levels").appendChild(b);
+  });
+}
+$("clearBtn").onclick = ()=>load(game.idx);
+$("nextBtn").onclick  = ()=>load(game.idx+1);
+$("demoBtn").onclick  = ()=>{
+  game.live=null; game.nudge=null; game.demo={t0:performance.now()};
+  say("Watch Starline! Follow the numbers: 1, 2, 3…  (tap the lane to stop)");
+};
+
+/* =====================================================================
+   TABS + SOUND TOGGLE
+   ===================================================================== */
+function showTab(stories){
+  $("practice").hidden = stories; $("stories").hidden = !stories;
+  $("tabPractice").setAttribute("aria-selected", !stories);
+  $("tabStories").setAttribute("aria-selected", stories);
+  if(!stories){ stopReading(); requestAnimationFrame(resize); }
+}
+$("tabPractice").onclick = ()=>showTab(false);
+$("tabStories").onclick  = ()=>{ showTab(true); closeStory(); };
+function paintSound(){ $("soundBtn").textContent = soundOn?"🔊":"🔇"; $("soundBtn").setAttribute("aria-pressed",soundOn);
+  $("soundBtn").setAttribute("aria-label", soundOn?"Sound on":"Sound off"); }
+$("soundBtn").onclick = ()=>{ soundOn=!soundOn; store.set("sound",soundOn); paintSound(); if(soundOn) tone(784); };
+
+/* =====================================================================
+   STORY BOOK: shelf, reader, read-aloud (Web Speech API when available)
+   ===================================================================== */
+const canSpeak = "speechSynthesis" in window && "SpeechSynthesisUtterance" in window;
+let openStory = null, reading = false;
+function renderShelf(){
+  STORIES.forEach((st,i)=>{
+    const b=document.createElement("button"); b.className="book"; b.style.background=st.color;
+    b.innerHTML=`<span class="art">${st.art}</span><b>${st.title}</b><i>Practice: ${st.letter} for ${st.word}</i>`;
+    b.onclick=()=>openBook(i); $("shelf").appendChild(b);
+  });
+}
+function openBook(i){
+  const st = STORIES[i]; openStory = st;
+  $("shelf").hidden = true; $("reader").hidden = false;
+  $("page").innerHTML = `<div class="art">${st.art}</div><h2>${st.title}</h2>` + st.text.map(t=>`<p>${t}</p>`).join("");
+  $("page").scrollTop = 0;
+  $("readBtn").hidden = !canSpeak;
+  $("practiceStoryBtn").textContent = `✏️ Practice ${st.letter} for ${st.word}`;
+  paintRead();
+}
+function closeStory(){ stopReading(); $("reader").hidden = true; $("shelf").hidden = false; }
+function paintRead(){ $("readBtn").textContent = reading ? "⏹ Stop Reading" : "🔊 Read to Me"; }
+function pickVoice(){
+  const v = speechSynthesis.getVoices();
+  return v.find(x=>/en[-_]US/i.test(x.lang) && /female|samantha|google/i.test(x.name)) || v.find(x=>/^en/i.test(x.lang));
+}
+function readFrom(k){
+  const paras = [...$("page").querySelectorAll("p")];
+  paras.forEach(p=>p.classList.remove("reading"));
+  if(!reading || k >= paras.length){ reading=false; paintRead(); return; }
+  paras[k].classList.add("reading"); paras[k].scrollIntoView({block:"center",behavior:"smooth"});
+  const u = new SpeechSynthesisUtterance(paras[k].textContent);
+  u.rate = .9; u.pitch = 1.1; const v = pickVoice(); if(v) u.voice = v;
+  u.onend = ()=>readFrom(k+1);       // one paragraph at a time so we can highlight it
+  u.onerror = ()=>{ reading=false; paintRead(); paras[k].classList.remove("reading"); };
+  speechSynthesis.speak(u);
+}
+function stopReading(){
+  reading = false;
+  if(canSpeak) speechSynthesis.cancel();
+  document.querySelectorAll("#page p.reading").forEach(p=>p.classList.remove("reading"));
+  paintRead();
+}
+$("readBtn").onclick = ()=>{ if(reading) return stopReading(); speechSynthesis.cancel(); reading = true; paintRead(); readFrom(0); };
+$("backBtn").onclick = closeStory;
+$("practiceStoryBtn").onclick = ()=>{
+  const i = ITEMS.findIndex(it=>it.id===openStory.letter);
+  showTab(false); load(i);
+};
+
+/* =====================================================================
+   START
+   ===================================================================== */
+window.addEventListener("resize", resize);
+document.addEventListener("visibilitychange", ()=>{ if(document.hidden) stopReading(); });
+paintSound(); renderShelf(); resize(); load(0);
+requestAnimationFrame(frame);
+
+/* Self-check of the scoring rules (runs once, logs only on failure). */
+(function selfTest(){
+  const seg=[0,0,0,1], line=n=>Array.from({length:n},(_,i)=>[0,i/(n-1)]);
+  const wobble=line(20).map((p,i)=>[i%2?.25:-.25,p[1]]);
+  console.assert(scoreStroke(line(20),seg).stars===3, "straight line should get 3 stars");
+  console.assert(scoreStroke(line(20).reverse(),seg).stars===3, "reversed straight line is still fine");
+  console.assert(scoreStroke(wobble,seg).stars===0, "zig-zag should get a nudge");
+  console.assert(scoreStroke(line(20).slice(0,8),seg).stars===0, "a third of the line is too short");
+})();
+</script>
+</body>
+</html>
