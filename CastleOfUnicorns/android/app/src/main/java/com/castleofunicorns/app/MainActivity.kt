@@ -25,6 +25,7 @@ import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
@@ -73,30 +74,46 @@ fun CastleApp() {
             .padding(14.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        // Header: title, two tabs, sound toggle
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Column(Modifier.weight(1f)) {
-                Text("🏰 Castle of Unicorns", fontSize = 26.sp, fontWeight = FontWeight.ExtraBold, color = InkPlum)
-                Text("Straight lines & stories with Starline the Unicorn", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = SoftPlum)
-            }
-            val on = Brush.linearGradient(listOf(Lilac, PinkSoft))
-            val off = Brush.linearGradient(listOf(Color.White, Color.White))
-            PillButton("✏️ Practice", brush = if (!storiesTab) on else off, textColor = if (!storiesTab) Color.White else InkPlum) {
+        // Header: title, two tabs, music + sound toggles. Wide screens: one row.
+        // Phones: title + toggles on top, tabs below (one row would squeeze the title to nothing).
+        val narrow = isNarrow()
+        val stack = stackHeader()
+        val on = Brush.linearGradient(listOf(Lilac, PinkSoft))
+        val off = Brush.linearGradient(listOf(Color.White, Color.White))
+        val tabs: @Composable RowScope.() -> Unit = {
+            val m = if (stack) Modifier.weight(1f) else Modifier
+            PillButton("✏️ Practice", m, brush = if (!storiesTab) on else off, textColor = if (!storiesTab) Color.White else InkPlum, compact = narrow) {
                 storiesTab = false; reader.stop()
             }
-            PillButton("📖 Story Book", brush = if (storiesTab) on else off, textColor = if (storiesTab) Color.White else InkPlum) {
+            PillButton("📖 Story Book", m, brush = if (storiesTab) on else off, textColor = if (storiesTab) Color.White else InkPlum, compact = narrow) {
                 storiesTab = true
             }
+        }
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(if (narrow) 8.dp else 12.dp)) {
+            Column(Modifier.weight(1f)) {
+                Text(
+                    "🏰 Castle of Unicorns", fontSize = if (narrow) 22.sp else 26.sp, fontWeight = FontWeight.ExtraBold, color = InkPlum,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis,
+                )
+                if (!narrow) Text(
+                    "Straight lines & stories with Starline the Unicorn", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = SoftPlum,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis,
+                )
+            }
+            if (!stack) tabs()
             PillButton(
                 "🎵",
+                compact = narrow,
                 textColor = if (music.on) InkPlum else InkPlum.copy(alpha = 0.45f),
                 modifier = Modifier.semantics { contentDescription = if (music.on) "Music on" else "Music off" },
             ) { music.toggle() }
             PillButton(
                 if (game.soundOn) "🔊" else "🔇",
+                compact = narrow,
                 modifier = Modifier.semantics { contentDescription = if (game.soundOn) "Sound on" else "Sound off" },
             ) { game.toggleSound() }
         }
+        if (stack) Row(horizontalArrangement = Arrangement.spacedBy(8.dp), content = tabs)
 
         if (storiesTab) {
             StoryBookScreen(reader, onVideoPlaying = { music.hold(it) }, onPractice = { letter ->

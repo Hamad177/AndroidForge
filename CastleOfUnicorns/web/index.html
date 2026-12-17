@@ -115,6 +115,33 @@
   #cheer.show{animation:cheer 2.2s ease-out}
   @keyframes cheer{0%{opacity:0;transform:translate(-50%,-50%) scale(.3)}15%{opacity:1;transform:translate(-50%,-50%) scale(1.15)}
     25%{transform:translate(-50%,-50%) scale(1)}80%{opacity:1}100%{opacity:0;transform:translate(-50%,-60%) scale(1)}}
+  /* ---------- Phones (portrait: narrow, landscape: short) ---------- */
+  @media (max-width:600px), (max-height:500px){
+    #app{gap:8px;padding-left:max(8px,env(safe-area-inset-left));padding-right:max(8px,env(safe-area-inset-right))}
+    header{gap:8px}
+    .title{font-size:20px}
+    .title small,.long{display:none}
+    .tab,.iconbtn{min-height:48px;font-size:17px;padding:0 14px}
+    .iconbtn{min-width:48px;padding:0 10px}
+    .big{min-height:52px;min-width:0;padding:0 14px;font-size:17px}
+    .controls,#reader .bar{flex-wrap:nowrap;gap:8px}
+    .controls .big{flex:1}
+    .chip{min-width:58px;min-height:58px;font-size:22px}
+    #say{top:8px;max-width:72%;padding:6px 14px;font-size:14px}
+    #meter{font-size:26px;top:6px;right:10px;letter-spacing:2px}
+    #page{padding:14px}
+  }
+  @media (max-width:600px){
+    .title{flex:1 1 auto;order:0}
+    .iconbtn{order:1}
+    .tab{order:2;flex:1 1 40%}
+  }
+  @media (max-height:500px){
+    .chip{min-height:48px}
+    .chip .lbl{display:none}
+    .tab,.iconbtn{min-height:42px}
+    .big{min-height:44px}
+  }
   @media (prefers-reduced-motion: reduce){#sky span,.title,.big.demo,.big.next.ready{animation:none!important}}
 </style>
 </head>
@@ -140,7 +167,7 @@
     </div>
     <div class="controls">
       <button class="big" id="clearBtn">🧽 Clear</button>
-      <button class="big demo" id="demoBtn">✨ Show Starline's Demo</button>
+      <button class="big demo" id="demoBtn">✨ <span class="long">Show Starline's </span>Demo</button>
       <button class="big next" id="nextBtn">Next ▶</button>
     </div>
   </section>
@@ -150,7 +177,7 @@
     <div id="shelf"></div>
     <div id="reader" hidden>
       <div class="bar">
-        <button class="big" id="backBtn">◀ Books</button>
+        <button class="big" id="backBtn" aria-label="Back to the books">◀<span class="long"> Books</span></button>
         <button class="big demo" id="readBtn">🔊 Read to Me</button>
         <button class="big next" id="practiceStoryBtn">✏️ Practice</button>
       </div>
@@ -752,11 +779,11 @@ function openBook(i){
   v.onpause = v.onended = ()=>holdMusic(false);
   $("page").scrollTop = 0;
   $("readBtn").hidden = !canSpeak;
-  $("practiceStoryBtn").textContent = `✏️ Practice ${st.letter} for ${st.word}`;
+  $("practiceStoryBtn").innerHTML = `✏️ Practice ${st.letter}<span class="long"> for ${st.word}</span>`;
   paintRead();
 }
 function closeStory(){ stopReading(); $("page").querySelector("video")?.pause(); $("reader").hidden = true; $("shelf").hidden = false; }
-function paintRead(){ $("readBtn").textContent = reading ? "⏹ Stop Reading" : "🔊 Read to Me"; }
+function paintRead(){ $("readBtn").innerHTML = reading ? "⏹ Stop<span class='long'> Reading</span>" : "🔊 Read<span class='long'> to Me</span>"; }
 function pickVoice(){
   const v = speechSynthesis.getVoices();
   return v.find(x=>/en[-_]US/i.test(x.lang) && /female|samantha|google/i.test(x.name)) || v.find(x=>/^en/i.test(x.lang));

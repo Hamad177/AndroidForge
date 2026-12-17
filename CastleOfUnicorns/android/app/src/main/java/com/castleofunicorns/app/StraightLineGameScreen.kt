@@ -35,6 +35,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.res.vectorResource
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.ExperimentalTextApi
@@ -435,21 +436,33 @@ fun PillButton(
     modifier: Modifier = Modifier,
     brush: Brush = SolidColor(Color.White),
     textColor: Color = InkPlum,
+    compact: Boolean = false,   // phones: less padding, smaller text, still a big tap target
     onClick: () -> Unit,
 ) {
     Box(
         modifier
-            .heightIn(min = 64.dp)
+            .heightIn(min = if (compact) 56.dp else 64.dp)
             .shadow(3.dp, RoundedCornerShape(50))
             .clip(RoundedCornerShape(50))
             .background(brush)
             .clickable(onClick = onClick)
-            .padding(horizontal = 26.dp, vertical = 12.dp),
+            .padding(horizontal = if (compact) 14.dp else 26.dp, vertical = if (compact) 8.dp else 12.dp),
         contentAlignment = Alignment.Center,
     ) {
-        Text(text, color = textColor, fontSize = 21.sp, fontWeight = FontWeight.ExtraBold, textAlign = TextAlign.Center)
+        Text(
+            text, color = textColor, fontSize = if (compact) 17.sp else 21.sp, fontWeight = FontWeight.ExtraBold,
+            textAlign = TextAlign.Center, maxLines = 1,
+        )
     }
 }
+
+/** True on phones (narrow in portrait, short in landscape): compact buttons and text so the lane keeps its room. */
+@Composable
+fun isNarrow(): Boolean = LocalConfiguration.current.let { it.screenWidthDp < 600 || it.screenHeightDp < 500 }
+
+/** True when the header can't fit title, tabs and toggles in one row (phones and tablets held upright). */
+@Composable
+fun stackHeader(): Boolean = LocalConfiguration.current.screenWidthDp < 840
 
 @Composable
 fun StraightLineGameScreen(state: StraightLineGameState, modifier: Modifier = Modifier) {
@@ -479,7 +492,7 @@ fun StraightLineGameScreen(state: StraightLineGameState, modifier: Modifier = Mo
                     .clip(RoundedCornerShape(50))
                     .background(Color.White.copy(alpha = 0.93f))
                     .padding(horizontal = 22.dp, vertical = 10.dp),
-                color = InkPlum, fontSize = 20.sp, fontWeight = FontWeight.ExtraBold, textAlign = TextAlign.Center,
+                color = InkPlum, fontSize = if (isNarrow()) 15.sp else 20.sp, fontWeight = FontWeight.ExtraBold, textAlign = TextAlign.Center,
             )
             StarMeter(state.meterStars, Modifier.align(Alignment.TopEnd).padding(12.dp))
             // Big "🦄 ⭐⭐⭐ Hooray!" that pops up and floats away when a letter is finished.
@@ -501,15 +514,19 @@ fun StraightLineGameScreen(state: StraightLineGameState, modifier: Modifier = Mo
             }
         }
 
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally)) {
-            PillButton("🧽 Clear") { state.clear() }
+        val narrow = isNarrow()
+        val m = if (narrow) Modifier.weight(1f) else Modifier
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(if (narrow) 8.dp else 12.dp, Alignment.CenterHorizontally)) {
+            PillButton("🧽 Clear", m, compact = narrow) { state.clear() }
             PillButton(
-                "✨ Show Starline's Demo",
+                if (narrow) "✨ Demo" else "✨ Show Starline's Demo", m,
                 brush = Brush.linearGradient(listOf(Color(0xFFFFF3C4), Color(0xFFFFD9EC))),
+                compact = narrow,
             ) { state.startDemo() }
             PillButton(
-                if (state.finished) "Next ▶ 🌟" else "Next ▶",
+                if (state.finished) "Next ▶ 🌟" else "Next ▶", m,
                 brush = Brush.linearGradient(listOf(Color(0xFF9BE7C9), Color(0xFF9FD3FF))),
+                compact = narrow,
             ) { state.next() }
         }
     }
@@ -520,7 +537,7 @@ private fun StarMeter(filled: Int, modifier: Modifier = Modifier) {
     Row(modifier.semantics { contentDescription = "Star meter: $filled of 3 stars" }) {
         repeat(3) { i ->
             Text(
-                "★", fontSize = 40.sp,
+                "★", fontSize = if (isNarrow()) 28.sp else 40.sp,
                 color = if (i < filled) Color(0xFFFFCF33) else Color(0xFFE9E1F5),
                 modifier = Modifier.padding(horizontal = 2.dp),
             )
@@ -533,13 +550,15 @@ private fun LevelStrip(state: StraightLineGameState) {
     val listState = rememberLazyListState()
     LaunchedEffect(state.index) { listState.animateScrollToItem(max(0, state.index - 2)) }
     @Suppress("UNUSED_VARIABLE") val refresh = state.bestVersion   // re-read saved stars when they change
+    // Phones in landscape are short: drop the chip labels so the lane keeps its height.
+    val compact = LocalConfiguration.current.screenHeightDp < 500
     LazyRow(state = listState, horizontalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(4.dp)) {
         itemsIndexed(PracticeCatalog.items) { i, entry ->
             val current = i == state.index
             val stars = state.best(entry.id)
             Column(
                 Modifier
-                    .sizeIn(minWidth = 76.dp, minHeight = 76.dp)
+                    .sizeIn(minWidth = if (compact) 56.dp else 76.dp, minHeight = if (compact) 52.dp else 76.dp)
                     .shadow(2.dp, RoundedCornerShape(22.dp))
                     .clip(RoundedCornerShape(22.dp))
                     .background(if (current) Brush.linearGradient(listOf(Color(0xFFFFF6C9), Color(0xFFFFE0F1))) else SolidColor(Color.White))
@@ -550,8 +569,8 @@ private fun LevelStrip(state: StraightLineGameState) {
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Center,
             ) {
-                Text(entry.chip, fontSize = 28.sp, fontWeight = FontWeight.Black, color = InkPlum)
-                Text(entry.label, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = SoftPlum)
+                Text(entry.chip, fontSize = if (compact) 22.sp else 28.sp, fontWeight = FontWeight.Black, color = InkPlum)
+                if (!compact) Text(entry.label, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = SoftPlum)
                 Text("★".repeat(stars), fontSize = 12.sp, color = Color(0xFFE0B400))
             }
         }

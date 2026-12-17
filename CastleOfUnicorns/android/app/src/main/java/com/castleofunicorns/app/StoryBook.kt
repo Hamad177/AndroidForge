@@ -252,17 +252,20 @@ private fun StoryReaderView(
     DisposableEffect(story) { onDispose { reader.stop(); video?.stopPlayback(); onVideoPlaying(false) } }
 
     Column(modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-            PillButton("◀ Books", onClick = onBack)
+        val narrow = isNarrow()
+        Row(horizontalArrangement = Arrangement.spacedBy(if (narrow) 8.dp else 10.dp), verticalAlignment = Alignment.CenterVertically) {
+            PillButton(if (narrow) "◀" else "◀ Books", compact = narrow, onClick = onBack)
             if (reader.ready) {
                 PillButton(
-                    if (reading >= 0) "⏹ Stop Reading" else "🔊 Read to Me",
+                    if (reading >= 0) (if (narrow) "⏹ Stop" else "⏹ Stop Reading") else (if (narrow) "🔊 Read" else "🔊 Read to Me"),
                     brush = Brush.linearGradient(listOf(Color(0xFFFFF3C4), Color(0xFFFFD9EC))),
+                    compact = narrow,
                 ) { if (reading >= 0) reader.stop() else { video?.pause(); reader.read(story.paragraphs) } }
             }
             PillButton(
-                "✏️ Practice ${story.letter} for ${story.word}",
+                if (narrow) "✏️ Practice ${story.letter}" else "✏️ Practice ${story.letter} for ${story.word}",
                 brush = Brush.linearGradient(listOf(Color(0xFF9BE7C9), Color(0xFF9FD3FF))),
+                compact = narrow,
                 onClick = onPractice,
             )
         }
@@ -274,7 +277,7 @@ private fun StoryReaderView(
                 .shadow(4.dp, RoundedCornerShape(28.dp))
                 .clip(RoundedCornerShape(28.dp))
                 .background(Color(0xFFFFFDFA))
-                .padding(horizontal = 32.dp),
+                .padding(horizontal = if (narrow) 14.dp else 32.dp),
             contentPadding = PaddingValues(vertical = 24.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
