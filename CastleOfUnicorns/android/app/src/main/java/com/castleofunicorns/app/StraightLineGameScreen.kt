@@ -20,6 +20,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -84,6 +85,8 @@ data class PracticeItem(
 
 /** A Story Book entry. [letter] must match a PracticeItem id so "Practice" can jump to it. */
 data class Story(
+    val id: String,
+    val video: Int,          // res/raw/story_<id>.mp4
     val title: String,
     val art: String,
     val letter: String,
@@ -212,6 +215,7 @@ class StraightLineGameState(private val prefs: SharedPreferences) {
     var demoStart by mutableStateOf<Long?>(null)
         private set
     var cheerStart by mutableLongStateOf(0L)
+    var cheerWord by mutableStateOf("Hooray!")
         private set
     var message by mutableStateOf("")
         private set
@@ -335,6 +339,7 @@ class StraightLineGameState(private val prefs: SharedPreferences) {
         cheerStart = System.nanoTime()
         if (soundOn) Chime.play(floatArrayOf(523f, 659f, 784f, 1047f, 1319f), stepSec = 0.11f, durSec = 0.5f)
         spawnSparks(geo.width / 2, geo.lineY(0.5f), 60, 3f, geo.dp)
+        cheerWord = listOf("Hooray!", "Sparkly!", "Magic!", "Yay!").random()
         val cheer = listOf("Hooray!", "Sparkly work!", "Super straight!", "Rainbow-tastic!").random()
         message = "$cheer You earned ${"⭐".repeat(stars)} Tap Next when you're ready!"
     }
@@ -363,6 +368,10 @@ class StraightLineGameState(private val prefs: SharedPreferences) {
             }
         }
         nudge?.let { if (now - it.second > NUDGE_NS) nudge = null }
+        // Celebration: little bursts of sparkles pop around the lane for the first second.
+        if (finished && cheerStart != 0L && now - cheerStart < 1_000_000_000L && Random.nextFloat() < 0.12f) geometry?.let { g ->
+            spawnSparks(g.width * (0.15f + 0.7f * Random.nextFloat()), g.lineY(Random.nextFloat()), 18, 2.2f, g.dp)
+        }
         if (fading.isNotEmpty()) fading.removeAll { now - it.second > FADE_NS }
         val iter = sparks.iterator()
         val dp = geometry?.dp ?: 1f
@@ -473,6 +482,23 @@ fun StraightLineGameScreen(state: StraightLineGameState, modifier: Modifier = Mo
                 color = InkPlum, fontSize = 20.sp, fontWeight = FontWeight.ExtraBold, textAlign = TextAlign.Center,
             )
             StarMeter(state.meterStars, Modifier.align(Alignment.TopEnd).padding(12.dp))
+            // Big "🦄 ⭐⭐⭐ Hooray!" that pops up and floats away when a letter is finished.
+            val e = (state.frameNanos - state.cheerStart) / 1e9f
+            if (state.finished && state.cheerStart != 0L && e in 0f..2.2f) {
+                val pop = if (e < 0.3f) 0.3f + e / 0.3f * 0.9f else if (e < 0.5f) 1.2f - (e - 0.3f) else 1f
+                Text(
+                    "🦄 ${"⭐".repeat(state.letterStars)}\n${state.cheerWord}",
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .graphicsLayer {
+                            scaleX = pop; scaleY = pop
+                            alpha = if (e > 1.8f) (2.2f - e) / 0.4f else 1f
+                            translationY = if (e > 1.8f) -(e - 1.8f) * 120f * density else 0f
+                        },
+                    color = Color(0xFF8A5CF6), fontSize = 64.sp, lineHeight = 74.sp, fontWeight = FontWeight.Black, textAlign = TextAlign.Center,
+                    style = TextStyle(shadow = Shadow(Color(0xFFFFE58A), blurRadius = 24f)),
+                )
+            }
         }
 
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally)) {
@@ -570,6 +596,7 @@ private fun WritingLane(state: StraightLineGameState, modifier: Modifier) {
         val cur = state.done.size
         val tSec = now / 1e9f
 
+        twinkles(geo, tSec)
         drawGuides(geo)
 
         val demoStart = state.demoStart
@@ -594,11 +621,11 @@ private fun WritingLane(state: StraightLineGameState, modifier: Modifier) {
             for (k in cur + 1 until strokes.size) rainbowPath(strokes[k], geo, tSec, 0.28f)
             if (!state.finished) rainbowPath(strokes[cur], geo, tSec, 1f)
             // Child's ink
-            state.done.forEachIndexed { k, d -> drawInk(d.points, geo, InkColors[k % 4]) }
+            state.done.forEach { d -> drawInk(d.points, geo, InkColors[0], glitterSec = tSec) }
             state.fading.forEach { (pts, t0) ->
                 drawInk(pts, geo, Color(0xFFB9A6DD), 1f - ((now - t0).coerceAtLeast(0L).toFloat() / FADE_NS).coerceIn(0f, 1f))
             }
-            if (state.live.isNotEmpty()) drawInk(state.live, geo, InkColors[cur % 4])
+            if (state.live.isNotEmpty()) drawInk(state.live, geo, InkColors[0], glitterSec = tSec)
             // Start dots: the current dot stays put; later dots sharing its spot (E, F, M…)
             // step up-right, away from Starline. Drawn last-to-first so the current dot is on top.
             val used = mutableListOf<Offset>()
@@ -707,7 +734,7 @@ private fun DrawScope.startDot(
 }
 
 /** Smooth ink: quadratic curves through the midpoints of the recorded points. */
-private fun DrawScope.drawInk(pts: List<Offset>, g: LaneGeometry, color: Color, alpha: Float = 1f) {
+private fun DrawScope.drawInk(pts: List<Offset>, g: LaneGeometry, color: Color, alpha: Float = 1f, glitterSec: Float? = null) {
     if (pts.size < 2) return
     val p = pts.map { g.toPx(it) }
     val path = Path().apply {
@@ -718,7 +745,36 @@ private fun DrawScope.drawInk(pts: List<Offset>, g: LaneGeometry, color: Color, 
         }
         lineTo(p.last().x, p.last().y)
     }
-    drawPath(path, color.copy(alpha = alpha), style = InkStyle(width = g.inkWidth, cap = StrokeCap.Round, join = StrokeJoin.Round))
+    val style = InkStyle(width = g.inkWidth, cap = StrokeCap.Round, join = StrokeJoin.Round)
+    if (glitterSec == null) { drawPath(path, color.copy(alpha = alpha), style = style); return }
+    // Rainbow glitter ink: a soft golden glow, a rainbow from the first point to the last, twinkling specks.
+    drawPath(path, Color(0x55FFF2A8), style = InkStyle(width = g.inkWidth * 1.7f, cap = StrokeCap.Round, join = StrokeJoin.Round))
+    val end = if ((p.last() - p[0]).getDistance() < 1f) p[0] + Offset(1f, 1f) else p.last()
+    drawPath(path, Brush.linearGradient(Rainbow, p[0], end), alpha = alpha, style = style)
+    for (i in p.indices step 3) {
+        val tw = 0.5f + 0.5f * sin(glitterSec * 5.5f + i * 1.7f)
+        val o = ((i * 7919) % 11 - 5) / 5f * g.inkWidth * 0.28f
+        drawCircle(
+            (if (i % 2 == 1) Color.White else Color(0xFFFFF7C2)).copy(alpha = alpha * tw),
+            g.inkWidth * 0.13f * (0.6f + tw * 0.6f), Offset(p[i].x + o, p[i].y - o),
+        )
+    }
+}
+
+private val Rainbow = listOf(
+    Color(0xFFFF7EB6), Color(0xFFFFB36B), Color(0xFFFFD84D), Color(0xFF5FD6A0), Color(0xFF5CC2FF), Color(0xFFA98BF5),
+)
+
+/** Soft twinkles at fixed spots around the edges, kept out of the writing area so they never distract. */
+private fun DrawScope.twinkles(g: LaneGeometry, tSec: Float) {
+    for (i in 0 until 26) {
+        val x = size.width * ((i * 0.618034f) % 1f)
+        val y = size.height * ((i * 0.381966f + 0.13f) % 1f)
+        if (y > g.lineY(0f) - 30f * g.dp && y < g.lineY(1f) + 30f * g.dp && x > g.left - 20f * g.dp && x < g.right + 20f * g.dp) continue
+        val a = 0.25f + 0.35f * (0.5f + 0.5f * sin(tSec / 0.7f + i * 1.3f))
+        val r = (3f + (i % 4) * 2f) * g.dp * (1f + 0.25f * sin(tSec / 0.5f + i * 1.3f))
+        drawSparkle(Offset(x, y), r, i * 1.3f, Color.hsv((i * 47f) % 360f, 0.45f, 1f).copy(alpha = a))
+    }
 }
 
 /** Four-point star sparkle. */

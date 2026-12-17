@@ -4,9 +4,11 @@ import android.content.Context
 import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioTrack
+import android.media.MediaPlayer
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.MaterialTheme
@@ -17,6 +19,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.semantics.contentDescription
@@ -45,20 +48,27 @@ fun CastleApp() {
     val context = LocalContext.current
     val game = remember { StraightLineGameState(context.getSharedPreferences("castle", Context.MODE_PRIVATE)) }
     val reader = remember { StoryReader(context) }
+    val music = remember { Music(context) }
     var storiesTab by rememberSaveable { mutableStateOf(false) }
 
-    // Release the speech engine with the screen; go quiet when the app leaves the foreground.
+    // Release the speech engine and the music player with the screen; go quiet when the app leaves the foreground.
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     DisposableEffect(lifecycle) {
-        val obs = LifecycleEventObserver { _, e -> if (e == Lifecycle.Event.ON_STOP) reader.stop() }
+        val obs = LifecycleEventObserver { _, e ->
+            if (e == Lifecycle.Event.ON_STOP) { reader.stop(); music.background(true) }
+            if (e == Lifecycle.Event.ON_START) music.background(false)
+        }
         lifecycle.addObserver(obs)
-        onDispose { lifecycle.removeObserver(obs); reader.shutdown() }
+        onDispose { lifecycle.removeObserver(obs); reader.shutdown(); music.release() }
     }
+    // Read-aloud has its own voice: hold the music while it speaks.
+    LaunchedEffect(reader.readingIndex >= 0) { music.hold(reader.readingIndex >= 0) }
 
+    Box(Modifier.fillMaxSize().background(Brush.linearGradient(listOf(Color(0xFFFDF4FF), Color(0xFFE9F3FF))))) {
+    SparkleSky(Modifier.fillMaxSize())
     Column(
         Modifier
             .fillMaxSize()
-            .background(Brush.linearGradient(listOf(Color(0xFFFDF4FF), Color(0xFFE9F3FF))))
             .safeDrawingPadding()
             .padding(14.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -78,19 +88,97 @@ fun CastleApp() {
                 storiesTab = true
             }
             PillButton(
+                "🎵",
+                textColor = if (music.on) InkPlum else InkPlum.copy(alpha = 0.45f),
+                modifier = Modifier.semantics { contentDescription = if (music.on) "Music on" else "Music off" },
+            ) { music.toggle() }
+            PillButton(
                 if (game.soundOn) "🔊" else "🔇",
                 modifier = Modifier.semantics { contentDescription = if (game.soundOn) "Sound on" else "Sound off" },
             ) { game.toggleSound() }
         }
 
         if (storiesTab) {
-            StoryBookScreen(reader, onPractice = { letter ->
+            StoryBookScreen(reader, onVideoPlaying = { music.hold(it) }, onPractice = { letter ->
                 game.load(PracticeCatalog.indexOf(letter))
                 storiesTab = false
             })
         } else {
             StraightLineGameScreen(game)
         }
+    }
+    }
+}
+
+/** Stars, hearts and sparkles drifting slowly up behind everything (fixed seeds: the same sky every time). */
+@Composable
+private fun SparkleSky(modifier: Modifier) {
+    val t by produceState(0L) { while (true) withFrameNanos { value = it } }
+    val colors = remember { listOf(Color(0xFFFFD84D), Color(0xFFFF9ECF), Color(0xFFC7A8FF), Color(0xFF9FD3FF), Color(0xFFFFB3D6)) }
+    Canvas(modifier) {
+        val sec = t / 1e9f
+        for (i in 0 until 16) {
+            val period = 18f + (i * 7) % 16
+            val phase = ((sec / period) + i * 0.37f) % 1f
+            val x = size.width * ((i * 0.618034f) % 1f) + sin(sec * 0.6f + i) * 18f * density
+            val y = size.height * (1.05f - phase * 1.15f)
+            val r = (7f + (i * 13) % 12) * density
+            val c = colors[i % colors.size].copy(alpha = 0.45f)
+            if (i % 4 == 3) drawHeart(Offset(x, y), r, c) else drawStarShape(Offset(x, y), r, sec * 0.8f + i, c)
+        }
+    }
+}
+
+private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawStarShape(c: Offset, r: Float, rot: Float, color: Color) {
+    val path = androidx.compose.ui.graphics.Path()
+    for (i in 0 until 8) {
+        val a = rot + i * PI.toFloat() / 4f
+        val rr = if (i % 2 == 1) r * 0.4f else r
+        val x = c.x + kotlin.math.cos(a) * rr
+        val y = c.y + sin(a) * rr
+        if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
+    }
+    path.close()
+    drawPath(path, color)
+}
+
+private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawHeart(c: Offset, r: Float, color: Color) {
+    val path = androidx.compose.ui.graphics.Path().apply {
+        moveTo(c.x, c.y + r * 0.8f)
+        cubicTo(c.x - r * 1.3f, c.y, c.x - r * 0.8f, c.y - r * 1.1f, c.x, c.y - r * 0.4f)
+        cubicTo(c.x + r * 0.8f, c.y - r * 1.1f, c.x + r * 1.3f, c.y, c.x, c.y + r * 0.8f)
+        close()
+    }
+    drawPath(path, color)
+}
+
+/**
+ * The fluffy music-box lullaby (res/raw/lullaby.ogg, made by tools/make_music.py), looped.
+ * Off until the child taps 🎵; the choice is remembered. It pauses while a story video or
+ * the read-aloud voice plays, and whenever the app is in the background.
+ */
+class Music(context: Context) {
+    private val app = context.applicationContext
+    private val prefs = app.getSharedPreferences("castle", Context.MODE_PRIVATE)
+    private var player: MediaPlayer? = null
+    private var held = false
+    private var away = false
+
+    var on by mutableStateOf(prefs.getBoolean("music", false))
+        private set
+
+    fun toggle() { on = !on; prefs.edit().putBoolean("music", on).apply(); sync() }
+    fun hold(h: Boolean) { held = h; sync() }
+    fun background(b: Boolean) { away = b; sync() }
+    fun release() { player?.release(); player = null }
+
+    private fun sync() {
+        val play = on && !held && !away
+        if (play) {
+            val p = player ?: MediaPlayer.create(app, R.raw.lullaby)?.apply { isLooping = true; setVolume(0.35f, 0.35f) }
+            player = p
+            if (p != null && !p.isPlaying) p.start()
+        } else player?.takeIf { it.isPlaying }?.pause()
     }
 }
 
